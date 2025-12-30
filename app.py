@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
-from transformers import pipeline
+import json
+from transformers import pipeline  # Ensure this is line 4 or 5
 import plotly.express as px
 
 st.set_page_config(page_title="Brand Dashboard 2023", layout="wide")
