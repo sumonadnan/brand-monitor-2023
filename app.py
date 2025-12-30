@@ -1,25 +1,27 @@
 import streamlit as st
 import pandas as pd
 import json
-from transformers import pipeline  # Ensure this is line 4 or 5
+from transformers import pipeline
 import plotly.express as px
 from wordcloud import WordCloud
 import matplotlib.pyplot as plt
 
 st.set_page_config(page_title="Brand Dashboard 2023", layout="wide")
 
-# LOAD DATA
+# 1. LOAD DATA (Updated for the new JSON structure)
 @st.cache_data
 def load_data():
-    df = pd.read_json('scraped_data.json')
-    df['date'] = pd.to_datetime(df['date'])
-    return df
+    try:
+        with open('scraped_data.json', 'r') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        st.error("scraped_data.json not found. Please run scraper.py first!")
+        st.stop()
 
-# LOAD MODEL (With Error Handling)
+# 2. LOAD AI MODEL
 @st.cache_resource
 def load_model():
     try:
-        # Adding device=-1 forces CPU use, which avoids many DLL errors
         return pipeline("sentiment-analysis", 
                         model="distilbert-base-uncased-finetuned-sst-2-english", 
                         device=-1)
@@ -27,25 +29,46 @@ def load_model():
         st.error(f"AI Model Error: {e}")
         return None
 
-# CRITICAL: Initialize 'df' so it exists for all sections
-try:
-    df = load_data()
-except:
-    st.error("Missing scraped_data.json. Please run scraper.py!")
-    st.stop()
-
+data_bundle = load_data()
 sentiment_task = load_model()
 
-# --- SIDEBAR & PAGES ---
-st.sidebar.header("Menu")
+# --- SIDEBAR ---
+st.sidebar.header("Navigation")
 page = st.sidebar.radio("Select Section", ["Products", "Testimonials", "Reviews"])
 
-if page in ["Products", "Testimonials"]:
-    st.header(f"Data: {page}")
-    st.dataframe(df)
+# --- PAGE 1: PRODUCTS ---
+if page == "Products":
+    st.header("🛒 Scraped Product Catalog")
+    st.write("Data sourced from: https://web-scraping.dev/products")
+    
+    prod_df = pd.DataFrame(data_bundle["products"])
+    
+    # Visualizing as Cards
+    cols = st.columns(3)
+    for i, row in prod_df.iterrows():
+        with cols[i % 3]:
+            st.info(f"**{row['name']}**")
+            st.write(f"Price: {row['price']}")
+    
+    st.subheader("Raw Product Data")
+    st.dataframe(prod_df)
 
+# --- PAGE 2: TESTIMONIALS ---
+elif page == "Testimonials":
+    st.header("💬 Customer Testimonials")
+    st.write("Data sourced from: https://web-scraping.dev/testimonials")
+    
+    for t in data_bundle["testimonials"]:
+        with st.chat_message("user"):
+            st.write(t["text"])
+
+# --- PAGE 3: REVIEWS (AI ANALYSIS) ---
 elif page == "Reviews":
-    st.header("Monthly Sentiment Analysis")
+    st.header("📊 Monthly Sentiment Analysis")
+    
+    # Convert reviews to DataFrame
+    df = pd.DataFrame(data_bundle["reviews"])
+    df['date'] = pd.to_datetime(df['date'])
     
     months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     selected_month = st.select_slider("Select Month (2023)", options=months)
@@ -54,32 +77,29 @@ elif page == "Reviews":
     filtered_df = df[df['date'].dt.month == month_idx].copy()
     
     if sentiment_task and not filtered_df.empty:
-        # Perform sentiment analysis
+        # Run AI Sentiment
         results = sentiment_task(filtered_df['review'].tolist())
         filtered_df['Sentiment'] = [res['label'] for res in results]
         filtered_df['Confidence'] = [res['score'] for res in results]
         
-        # --- BONUS SECTION: Word Cloud ---
-        from wordcloud import WordCloud
-        import matplotlib.pyplot as plt
-
+        # BONUS: Word Cloud
         st.subheader(f"Key Themes in {selected_month}")
-        # Combine all reviews into one text block
         text = " ".join(review for review in filtered_df['review'])
+        wc = WordCloud(width=800, height=400, background_color='white').generate(text)
         
-        # Generate the cloud
-        wc = WordCloud(width=800, height=400, background_color='white', colormap='viridis').generate(text)
-        
-        # Plot the cloud
         fig_wc, ax = plt.subplots()
         ax.imshow(wc, interpolation='bilinear')
         ax.axis("off")
         st.pyplot(fig_wc)
-        # ---------------------------------
-
-        # CHART
+        
+        # Charts
+        st.subheader("Sentiment Distribution")
         fig = px.bar(filtered_df['Sentiment'].value_counts().reset_index(), 
-                     x='Sentiment', y='count', color='Sentiment')
+                     x='Sentiment', y='count', color='Sentiment',
+                     color_discrete_map={'POSITIVE': 'blue', 'NEGATIVE': 'red'})
         st.plotly_chart(fig)
-        st.metric("Avg Confidence", f"{filtered_df['Confidence'].mean():.2%}")
+        
+        st.metric("Avg AI Confidence", f"{filtered_df['Confidence'].mean():.2%}")
         st.dataframe(filtered_df)
+    else:
+        st.warning(f"No reviews found for {selected_month}.")
